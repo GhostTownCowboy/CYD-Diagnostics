@@ -14,10 +14,11 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install platformio==6.1.18
       - run: python -m unittest && g++ -std=c++11 checks/radio.cpp -o /tmp/test-radio && /tmp/test-radio
+      - run: g++ -std=c++11 checks/layout.cpp -o /tmp/test-layout && /tmp/test-layout
       - run: pio run -e dual
       - run: python package_image.py
       - uses: actions/upload-artifact@v4
         with:
-          name: CYD-Diagnostics-v0.1.1-FlashDock
+          name: CYD-Diagnostics-v0.1.2-FlashDock
           path: dist/
           if-no-files-found: error

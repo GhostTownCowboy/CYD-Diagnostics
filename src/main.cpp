@@ -78,20 +78,61 @@ void target(){
  label(35,95,"Tap target "+String(stage+1)+" of 3");
  label(52,124,"Lift between taps",grey);
 }
-String card="No mount",capacity="-",test="Not run";
+#include "layout.h"
+String test="Not run";
+struct SdProbe {
+ int depth=0,mhz=0;
+ String type="-", size="-", layout="-", status="Init", detail="-";
+} info;
 void storage(){
- row(0,"Mount",card);row(1,"Reported",capacity);row(2,"Readback",test);
- label(12,139,"Capacity is not verified.",grey,1);
- label(12,163,mounted?"Hold BOOT: write test":"Check card, then reset",white);
+ lcd->fillRect(0,35,320,170,bg);
+ row(0,"Card",info.type);
+ row(1,"Reported",info.size);
+ row(2,"Layout",info.layout);
+ row(3,"Result",info.status);
+ row(4,mounted?"Readback":"Err/data",mounted?test:info.detail);
+ label(12,177,"SPI limit "+String(info.mhz)+" MHz   Hold 2s: rescan",grey,1);
+ if(mounted)label(12,191,"Hold 4s: write + verify 16 KiB",white,1);
 }
+static uint8_t bootSector[512];
 void probe(){
+ static bool started=false;
+ if(started)sd.end();
+ started=true;
+ mounted=false;test="Not run";info=SdProbe();
+ const int speeds[]={10,4,1};
  SPI.begin(18,19,23,5);
- mounted=sd.begin(SdSpiConfig(5,SHARED_SPI,SD_SCK_MHZ(10),&SPI));
- if(mounted){
-  card=sd.fatType()==64?"exFAT":"FAT"+String(sd.fatType());
-  capacity=String(sd.card()->sectorCount()*512.0/1e9,2)+" GB";
+ for(int mhz:speeds){
+  SdProbe attempt;
+  attempt.mhz=mhz;
+  pinMode(5,OUTPUT);digitalWrite(5,HIGH);delay(120);
+  if(sd.cardBegin(SdSpiConfig(5,SHARED_SPI,SD_SCK_MHZ(mhz),&SPI))){
+   attempt.depth=1;attempt.type="SD";attempt.status="Capacity";
+   uint32_t n=sd.card()->sectorCount();
+   if(n){
+    attempt.depth=2;
+    if(sd.card()->type()==SD_CARD_TYPE_SDHC)
+      attempt.type=n>67108864UL?"SDXC":"SDHC";
+    attempt.size=String(n*512.0/1e9,2)+" GB";
+    attempt.status="Read LBA0";
+    if(sd.card()->readSector(0,bootSector)){
+     attempt.depth=3;attempt.layout=layoutHint(bootSector,n);
+     attempt.status="Filesystem";
+     if(sd.volumeBegin()){
+      mounted=true;attempt.depth=4;
+      attempt.status=sd.fatType()==64?String("exFAT"):String("FAT")+String(sd.fatType());
+     }
+    }
+   }
+  }
+  char codes[16];
+  snprintf(codes,sizeof(codes),"%02X / %02X",unsigned(sd.sdErrorCode()),unsigned(sd.sdErrorData()));
+  attempt.detail=codes;
+  Serial.printf("SD %d MHz: %s %s layout=%s result=%s err/data=%s\n",mhz,attempt.type.c_str(),attempt.size.c_str(),attempt.layout.c_str(),attempt.status.c_str(),codes);
+  if(attempt.depth>=info.depth)info=attempt;
+  if(mounted)break;
+  if(mhz!=1){sd.end();SPI.begin(18,19,23,5);}
  }
- Serial.printf("SD: %s %s (reported only)\n",card.c_str(),capacity.c_str());
 }
 void writeTest(){
  if(!mounted)return;
@@ -154,9 +195,9 @@ void radioPage(){
 void draw(){
  lights(-1);stage=0;
  lcd->fillScreen(bg);lcd->fillRect(0,0,320,34,blue);
- label(10,10,"CYD / "+String(pages[page]));label(259,13,"v0.1.1",white,1);
+ label(10,10,"CYD / "+String(pages[page]));label(259,13,"v0.1.2",white,1);
  lcd->fillRect(0,206,320,34,blue);label(10,218,"BOOT: next",white,1);
- label(112,218,page==4?"Hold: SD test":page==5?"Hold: rescan":"Hold: change LCD",white,1);
+ label(112,218,page==4?"Hold: SD options":page==5?"Hold: rescan":"Hold: change LCD",white,1);
  label(266,218,String(page+1)+" / 6",mint,1);
  Serial.printf("Page: %s\n",pages[page]);
  if(page==0)stats();
@@ -179,7 +220,7 @@ void setup(){
  pinMode(CLK,OUTPUT);digitalWrite(CLK,LOW);pinMode(DIN,OUTPUT);pinMode(DOUT,INPUT);
  prefs.begin("cydDiag",false);profile=prefs.getUChar("lcd",3)%4;
  lcdBus.begin(14,12,13,15);displayInit();
- Serial.printf("CYD Diagnostics 0.1.1 / %s %u MHz / flash %u / PSRAM %u / free heap %u bytes\n",ESP.getChipModel(),ESP.getCpuFreqMHz(),ESP.getFlashChipSize(),ESP.getPsramSize(),ESP.getFreeHeap());
+ Serial.printf("CYD Diagnostics 0.1.2 / %s %u MHz / flash %u / PSRAM %u / free heap %u bytes\n",ESP.getChipModel(),ESP.getCpuFreqMHz(),ESP.getFlashChipSize(),ESP.getPsramSize(),ESP.getFreeHeap());
  lcd->fillScreen(bg);label(15,90,"Checking storage...");
  probe();
  uint32_t t=micros();for(int i=0;i<6;i++)lcd->fillScreen(i%2?bg:blue);
@@ -193,7 +234,17 @@ void loop(){
   uint32_t duration=now-downAt;downAt=0;
   if(duration<35)return;
   if(duration>=1300){
-   if(page==4){writeTest();return;}
+   if(page==4){
+    lcd->fillRect(0,35,320,170,bg);
+    if(duration>=4000 && mounted){
+     label(12,88,"Testing 16 KiB...");
+     writeTest();
+    }else{
+     label(12,88,"Checking storage...");
+     probe();storage();
+    }
+    return;
+   }
    if(page==5){radioPage();return;}
    profile=(profile+1)%4;prefs.putUChar("lcd",profile);ESP.restart();return;
   }
