@@ -5,6 +5,8 @@
 #include <SdFat.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_wifi.h>
+#include "radio.h"
 #include <esp_heap_caps.h>
 
 SPIClass lcdBus(HSPI);
@@ -18,7 +20,7 @@ constexpr uint16_t bg=0x08e4, mint=0x5718, white=0xffff, grey=0xad97, blue=0x19c
 const char* profiles[]={"ILI9341 inverted","ILI9341 normal","ST7789 inverted","ST7789 normal"};
 const char* pages[]={"Board","Display","Touch","RGB LED","Storage","Wi-Fi"};
 int profile, page=0, stage=0, led=-1;
-bool mounted=false, scanning=false;
+bool mounted=false;
 unsigned long last=0, downAt=0;
 float fps=0;
 void label(int x,int y,String s,uint16_t c=white,int size=2){
@@ -121,12 +123,40 @@ void stats(){
  row(4,"Low heap",String(ESP.getMinFreeHeap())+" B");
  row(5,"Max block",String(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT))+" B");
 }
+void radioPage(){
+ lcd->fillRect(0,35,320,170,bg);
+ label(12,181,"2.4 GHz scan only",grey,1);
+ for(int attempt=1;attempt<=2;attempt++){
+  row(0,"Attempt",String(attempt)+"/2");
+  row(1,"Status","Scanning...");
+  uint32_t start=millis();
+  ScanReport r=scanOnce();
+  bool stopped=WiFi.mode(WIFI_OFF);
+  String detail=r.modeFailed?String("WIFI_STA returned false"):String(esp_err_to_name(r.error));
+  Serial.printf("WiFi attempt=%d step=%s result=%s code=%d APs=%u RSSI=%d channel=%d ms=%lu heap=%u off=%d\n",
+    attempt,r.step,detail.c_str(),r.modeFailed?-1:(int)r.error,(unsigned)r.count,r.rssi,r.channel,
+    (unsigned long)(millis()-start),ESP.getFreeHeap(),stopped);
+  if(r.ok() && (r.count || attempt==2)){
+   row(1,"Status",r.count?"PASS":"No APs");
+   row(2,"APs",String(r.count));
+   if(r.channel){
+    row(3,"Strongest",String(r.rssi)+" dBm");
+    row(4,"Channel",String(r.channel));
+   }
+   return;
+  }
+  if(attempt==1){row(1,"Status","Retrying");delay(450);continue;}
+  row(1,"Failed at",r.step);
+  row(2,"Code",r.modeFailed?String("Mode false"):String((int)r.error));
+  label(12,139,detail,white,1);
+ }
+}
 void draw(){
  lights(-1);stage=0;
  lcd->fillScreen(bg);lcd->fillRect(0,0,320,34,blue);
- label(10,10,"CYD / "+String(pages[page]));label(259,13,"v0.1.0",white,1);
+ label(10,10,"CYD / "+String(pages[page]));label(259,13,"v0.1.1",white,1);
  lcd->fillRect(0,206,320,34,blue);label(10,218,"BOOT: next",white,1);
- label(112,218,page==4?"Hold: SD test":"Hold: change LCD",white,1);
+ label(112,218,page==4?"Hold: SD test":page==5?"Hold: rescan":"Hold: change LCD",white,1);
  label(266,218,String(page+1)+" / 6",mint,1);
  Serial.printf("Page: %s\n",pages[page]);
  if(page==0)stats();
@@ -139,13 +169,7 @@ void draw(){
  if(page==2){calibrated=false;target();}
  if(page==3){label(15,63,"Watch the rear LED");lights(0);row(3,"Expected","Red");}
  if(page==4)storage();
- if(page==5){
-  if(!scanning){
-   WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(false);WiFi.disconnect(false,false);
-   WiFi.scanNetworks(true);scanning=true;
-  }
-  row(0,"Scan","Running");label(12,169,"No network login",grey);
- }
+ if(page==5)radioPage();
  last=millis();
 }
 void setup(){
@@ -153,9 +177,9 @@ void setup(){
  for(int pin:LEDS){pinMode(pin,OUTPUT);digitalWrite(pin,HIGH);}
  pinMode(BL,OUTPUT);pinMode(CS,OUTPUT);digitalWrite(CS,HIGH);
  pinMode(CLK,OUTPUT);digitalWrite(CLK,LOW);pinMode(DIN,OUTPUT);pinMode(DOUT,INPUT);
- prefs.begin("cydDiag",false);profile=prefs.getUChar("lcd",0)%4;
+ prefs.begin("cydDiag",false);profile=prefs.getUChar("lcd",3)%4;
  lcdBus.begin(14,12,13,15);displayInit();
- Serial.printf("CYD Diagnostics 0.1.0 / %s %u MHz / flash %u / PSRAM %u / free heap %u bytes\n",ESP.getChipModel(),ESP.getCpuFreqMHz(),ESP.getFlashChipSize(),ESP.getPsramSize(),ESP.getFreeHeap());
+ Serial.printf("CYD Diagnostics 0.1.1 / %s %u MHz / flash %u / PSRAM %u / free heap %u bytes\n",ESP.getChipModel(),ESP.getCpuFreqMHz(),ESP.getFlashChipSize(),ESP.getPsramSize(),ESP.getFreeHeap());
  lcd->fillScreen(bg);label(15,90,"Checking storage...");
  probe();
  uint32_t t=micros();for(int i=0;i<6;i++)lcd->fillScreen(i%2?bg:blue);
@@ -170,18 +194,10 @@ void loop(){
   if(duration<35)return;
   if(duration>=1300){
    if(page==4){writeTest();return;}
+   if(page==5){radioPage();return;}
    profile=(profile+1)%4;prefs.putUChar("lcd",profile);ESP.restart();return;
   }
   page=(page+1)%6;draw();return;
- }
- if(scanning){
-  int n=WiFi.scanComplete();
-  if(n!=WIFI_SCAN_RUNNING){
-   int best=-200;for(int i=0;i<n;i++)best=max(best,(int)WiFi.RSSI(i));
-   Serial.printf("Wi-Fi scan: %d, strongest %d dBm\n",n,best);
-   if(page==5){row(0,"Scan",n<0?String("Failed"):String(n)+" APs");if(n>0)row(1,"Strongest",String(best)+" dBm");}
-   WiFi.scanDelete();WiFi.mode(WIFI_OFF);scanning=false;
-  }
  }
  if(page==0&&now-last>1500){last=now;stats();}
  if(page==3&&now-last>1200){last=now;lights((led+1)%3);row(3,"Expected",led==0?"Red":led==1?"Green":"Blue");}
