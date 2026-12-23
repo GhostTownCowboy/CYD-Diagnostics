@@ -32,11 +32,11 @@ def package():
         assert image[offset:offset+len(segment)]==segment
     dest=Path("dist")
     dest.mkdir(exist_ok=True)
-    name="CYD-Diagnostics-v0.1.2-factory.bin"
+    name="CYD-Diagnostics-v0.1.3-factory.bin"
     (dest/name).write_bytes(image)
     digest=sha256((dest/name).read_bytes()).hexdigest()
     (dest/"SHA256SUMS.txt").write_text(f"{digest}  {name}\n")
-    entry=dict(name="CYD Diagnostics",board="ESP32-2432S028 dual USB",version="0.1.2",
+    entry=dict(name="CYD Diagnostics",board="ESP32-2432S028 dual USB",version="0.1.3",
                chip="ESP32",file=name,sha256=digest,notes="Merged 4 MB board factory build. Tap BOOT to advance.")
     (dest/"catalog.json").write_text(json.dumps([entry],indent=2)+"\n")
     print(name,len(image),digest)

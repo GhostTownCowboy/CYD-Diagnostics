@@ -1,10 +1,10 @@
-# CYD Diagnostics v0.1.2
+# CYD Diagnostics v0.1.3
 
 Standalone board check for the classic 4 MB ESP32-2432S028 dual USB with resistive XPT2046 touch. This targets the common wiring below. Other CYDs and S3 boards may differ. No credentials, cloud connection or SD card required.
 
 ## Build and install
 
-Push these files including .github/workflows to GitHub. Choose Actions → CYD factory image → successful run → Artifacts → CYD-Diagnostics-v0.1.2-FlashDock. Extract the downloaded ZIP. Only the generated factory .bin is meant for FlashDock. The source ZIP is not flashable.
+Push these files including .github/workflows to GitHub. Choose Actions → CYD factory image → successful run → Artifacts → CYD-Diagnostics-v0.1.3-FlashDock. Extract the downloaded ZIP. Only the generated factory .bin is meant for FlashDock. The source ZIP is not flashable.
 
 Back up any existing firmware/settings you need. Remove the microSD for the first flash. Use a data cable, close serial monitors, open FlashDock over trusted HTTPS, choose Local file and ESP32, select the factory .bin, paste just the 64 hex characters from SHA256SUMS.txt and prepare. Verify the checksum matches and confirm the offset-zero image. Connect, choose the board's COM port and install. Keep power connected. This replaces the running firmware and partition table and can destroy stored data. The merged file includes the ESP32 bootloader at 0x1000, partitions at 0x8000, boot_app0 at 0xe000 and firmware at 0x10000. Never flash the bare PlatformIO firmware.bin at zero.
 
@@ -44,3 +44,11 @@ The probe tries SPI limits of 10, 4 and 1 MHz until a mount succeeds. On failure
 - Filesystem means sector zero was readable but SdFat could not mount the volume. A 00 / 00 code can occur without a transport error.
 - FAT or exFAT means a volume mounted. Layout hints are signature checks only. GPT marker means a protective MBR entry. MBR late means a later entry appears usable. SDHC vs SDXC is inferred from reported sector count.
 - Reported GB and the optional small test do not establish genuine card capacity. No card formatting is performed.
+
+## v0.1.3
+For SdFat 2.2.3 a null factory result can hide the SD command that failed.
+The probe now owns the SPI card driver directly and captures its code/data
+before cleanup. CMD0, CMD8, ACMD41 and CMD58 name the stage, not the root cause.
+Leave the card formatted as-is. Power off, seat it, boot and open Storage.
+Report Result and Err/data. For every attempt, open Serial monitor at 115200
+and hold BOOT on Storage for two seconds, then release before four seconds.

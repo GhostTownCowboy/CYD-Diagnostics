@@ -14,7 +14,11 @@ Adafruit_ILI9341 ili(&lcdBus, 2, 15, -1);
 Adafruit_ST7789 st(&lcdBus, 15, 2, -1);
 Adafruit_GFX *lcd;
 Preferences prefs;
-SdFs sd;
+// Retain the driver after begin fails. The 2.2.3 factory otherwise
+// returns nullptr and SdBase reports INVALID_CARD_CONFIG for every failure.
+SdSpiCard rawCard;
+FsVolume sd;
+static void closeCard(){sd.end();rawCard.end();}
 constexpr int BL=21, LEDS[]={4,16,17}, CS=33, CLK=25, DIN=32, DOUT=39;
 constexpr uint16_t bg=0x08e4, mint=0x5718, white=0xffff, grey=0xad97, blue=0x19cb;
 const char* profiles[]={"ILI9341 inverted","ILI9341 normal","ST7789 inverted","ST7789 normal"};
@@ -97,7 +101,7 @@ void storage(){
 static uint8_t bootSector[512];
 void probe(){
  static bool started=false;
- if(started)sd.end();
+ if(started)closeCard();
  started=true;
  mounted=false;test="Not run";info=SdProbe();
  const int speeds[]={10,4,1};
@@ -106,19 +110,19 @@ void probe(){
   SdProbe attempt;
   attempt.mhz=mhz;
   pinMode(5,OUTPUT);digitalWrite(5,HIGH);delay(120);
-  if(sd.cardBegin(SdSpiConfig(5,SHARED_SPI,SD_SCK_MHZ(mhz),&SPI))){
+  if(rawCard.begin(SdSpiConfig(5,SHARED_SPI,SD_SCK_MHZ(mhz),&SPI))){
    attempt.depth=1;attempt.type="SD";attempt.status="Capacity";
-   uint32_t n=sd.card()->sectorCount();
+   uint32_t n=rawCard.sectorCount();
    if(n){
     attempt.depth=2;
-    if(sd.card()->type()==SD_CARD_TYPE_SDHC)
+    if(rawCard.type()==SD_CARD_TYPE_SDHC)
       attempt.type=n>67108864UL?"SDXC":"SDHC";
     attempt.size=String(n*512.0/1e9,2)+" GB";
     attempt.status="Read LBA0";
-    if(sd.card()->readSector(0,bootSector)){
+    if(rawCard.readSector(0,bootSector)){
      attempt.depth=3;attempt.layout=layoutHint(bootSector,n);
      attempt.status="Filesystem";
-     if(sd.volumeBegin()){
+     if(sd.begin(&rawCard) || sd.begin(&rawCard,true,0)){
       mounted=true;attempt.depth=4;
       attempt.status=sd.fatType()==64?String("exFAT"):String("FAT")+String(sd.fatType());
      }
@@ -126,12 +130,22 @@ void probe(){
    }
   }
   char codes[16];
-  snprintf(codes,sizeof(codes),"%02X / %02X",unsigned(sd.sdErrorCode()),unsigned(sd.sdErrorData()));
+  snprintf(codes,sizeof(codes),"%02X / %02X",unsigned(rawCard.errorCode()),unsigned(rawCard.errorData()));
   attempt.detail=codes;
+  if(attempt.depth==0){
+   switch(rawCard.errorCode()){
+    case SD_CARD_ERROR_CMD0: attempt.status="CMD0 reset";break;
+    case SD_CARD_ERROR_CMD8: attempt.status="CMD8 voltage";break;
+    case SD_CARD_ERROR_ACMD41: attempt.status="ACMD41 ready";break;
+    case SD_CARD_ERROR_CMD58: attempt.status="CMD58 OCR";break;
+    case SD_CARD_ERROR_INVALID_CARD_CONFIG: attempt.status="Config";break;
+    default: attempt.status="Card init";break;
+   }
+  }
   Serial.printf("SD %d MHz: %s %s layout=%s result=%s err/data=%s\n",mhz,attempt.type.c_str(),attempt.size.c_str(),attempt.layout.c_str(),attempt.status.c_str(),codes);
   if(attempt.depth>=info.depth)info=attempt;
   if(mounted)break;
-  if(mhz!=1){sd.end();SPI.begin(18,19,23,5);}
+  if(mhz!=1){closeCard();SPI.begin(18,19,23,5);}
  }
 }
 void writeTest(){
@@ -195,7 +209,7 @@ void radioPage(){
 void draw(){
  lights(-1);stage=0;
  lcd->fillScreen(bg);lcd->fillRect(0,0,320,34,blue);
- label(10,10,"CYD / "+String(pages[page]));label(259,13,"v0.1.2",white,1);
+ label(10,10,"CYD / "+String(pages[page]));label(259,13,"v0.1.3",white,1);
  lcd->fillRect(0,206,320,34,blue);label(10,218,"BOOT: next",white,1);
  label(112,218,page==4?"Hold: SD options":page==5?"Hold: rescan":"Hold: change LCD",white,1);
  label(266,218,String(page+1)+" / 6",mint,1);
@@ -220,7 +234,7 @@ void setup(){
  pinMode(CLK,OUTPUT);digitalWrite(CLK,LOW);pinMode(DIN,OUTPUT);pinMode(DOUT,INPUT);
  prefs.begin("cydDiag",false);profile=prefs.getUChar("lcd",3)%4;
  lcdBus.begin(14,12,13,15);displayInit();
- Serial.printf("CYD Diagnostics 0.1.2 / %s %u MHz / flash %u / PSRAM %u / free heap %u bytes\n",ESP.getChipModel(),ESP.getCpuFreqMHz(),ESP.getFlashChipSize(),ESP.getPsramSize(),ESP.getFreeHeap());
+ Serial.printf("CYD Diagnostics 0.1.3 / %s %u MHz / flash %u / PSRAM %u / free heap %u bytes\n",ESP.getChipModel(),ESP.getCpuFreqMHz(),ESP.getFlashChipSize(),ESP.getPsramSize(),ESP.getFreeHeap());
  lcd->fillScreen(bg);label(15,90,"Checking storage...");
  probe();
  uint32_t t=micros();for(int i=0;i<6;i++)lcd->fillScreen(i%2?bg:blue);
